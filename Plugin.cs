@@ -9,7 +9,7 @@ using UnityEngine.UI;
 
 namespace NoMicAccessebility
 {
-    [BepInPlugin(PluginId, "NoMicAccessebility", "1.3.0")]
+    [BepInPlugin(PluginId, "NoMicAccessebility", "1.3.1")]
     [BepInProcess("Lethal Company.exe")]
     public sealed partial class Plugin : BaseUnityPlugin
     {
