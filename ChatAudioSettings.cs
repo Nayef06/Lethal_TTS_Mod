@@ -10,29 +10,29 @@ namespace NoMicAccessebility
 {
     public sealed partial class Plugin
     {
-        private enum ChatAudioMode { TTS, Ping, Off }
+        internal enum ChatAudioMode { TTS, Ping, Off }
 
         private static readonly Action<IngamePlayerSettings, bool> ShowUnappliedSettings =
             AccessTools.MethodDelegate<Action<IngamePlayerSettings, bool>>(
                 AccessTools.Method(typeof(IngamePlayerSettings), "SetChangesNotAppliedTextVisible"));
 
-        private ConfigEntry<ChatAudioMode> chatAudioMode;
-        private ChatAudioMode? pendingChatAudioMode;
-        private TMP_Dropdown chatAudioDropdown;
+        private static ConfigEntry<ChatAudioMode> chatAudioMode;
+        private static ChatAudioMode? pendingChatAudioMode;
+        private static TMP_Dropdown chatAudioDropdown;
 
-        private void LoadChatAudioMode()
+        private static void LoadChatAudioMode(ConfigFile config)
         {
             // Older versions always played the ping and had a separate speech switch.
-            Config.SaveOnConfigSet = false;
-            var legacySpeech = Config.Bind("Text to speech", "Enabled", false);
+            config.SaveOnConfigSet = false;
+            var legacySpeech = config.Bind("Text to speech", "Enabled", false);
             var initialMode = legacySpeech.Value ? ChatAudioMode.TTS : ChatAudioMode.Ping;
-            chatAudioMode = Config.Bind("Chat audio", "Mode", initialMode, "Audio for incoming player chat.");
-            Config.Remove(legacySpeech.Definition);
-            Config.SaveOnConfigSet = true;
-            Config.Save();
+            chatAudioMode = config.Bind("Chat audio", "Mode", initialMode, "Audio for incoming player chat.");
+            config.Remove(legacySpeech.Definition);
+            config.SaveOnConfigSet = true;
+            config.Save();
         }
 
-        private void AddChatAudioRow(SettingsOption accessibilityOption)
+        private static void AddChatAudioRow(SettingsOption accessibilityOption)
         {
             if (chatAudioDropdown != null)
             {
@@ -96,24 +96,25 @@ namespace NoMicAccessebility
             rowObject.SetActive(true);
         }
 
-        private void StageChatAudioMode(int option)
+        private static void StageChatAudioMode(int option)
         {
             pendingChatAudioMode = (ChatAudioMode)option;
             ShowUnappliedSettings(IngamePlayerSettings.Instance, true);
         }
 
-        private void RefreshChatAudioDropdown()
+        private static void RefreshChatAudioDropdown()
         {
             if (chatAudioDropdown != null)
                 chatAudioDropdown.SetValueWithoutNotify((int)(pendingChatAudioMode ?? chatAudioMode.Value));
         }
 
-        private void ApplyChatAudioMode(ChatAudioMode mode)
+        private static void ApplyChatAudioMode(ChatAudioMode mode)
         {
             chatAudioMode.Value = mode;
             pendingChatAudioMode = null;
-            if (mode != ChatAudioMode.Ping && pingSource != null)
-                pingSource.Stop();
+            var hud = HUDManager.Instance;
+            if (mode != ChatAudioMode.Ping && hud != null && hud.TryGetComponent<ChatAudioPlayback>(out var playback))
+                playback.StopPing();
             RefreshChatAudioDropdown();
         }
 
@@ -122,8 +123,8 @@ namespace NoMicAccessebility
         {
             private static void Postfix(SettingsOption __instance)
             {
-                if (__instance.optionType == SettingsOptionType.SpiderSafeMode && instance != null)
-                    instance.AddChatAudioRow(__instance);
+                if (__instance.optionType == SettingsOptionType.SpiderSafeMode)
+                    AddChatAudioRow(__instance);
             }
         }
 
@@ -132,8 +133,8 @@ namespace NoMicAccessebility
         {
             private static void Postfix()
             {
-                if (instance != null && instance.pendingChatAudioMode.HasValue)
-                    instance.ApplyChatAudioMode(instance.pendingChatAudioMode.Value);
+                if (pendingChatAudioMode.HasValue)
+                    ApplyChatAudioMode(pendingChatAudioMode.Value);
             }
         }
 
@@ -142,11 +143,8 @@ namespace NoMicAccessebility
         {
             private static void Postfix()
             {
-                if (instance == null)
-                    return;
-
-                instance.pendingChatAudioMode = null;
-                instance.RefreshChatAudioDropdown();
+                pendingChatAudioMode = null;
+                RefreshChatAudioDropdown();
             }
         }
 
@@ -155,8 +153,7 @@ namespace NoMicAccessebility
         {
             private static void Postfix()
             {
-                if (instance != null)
-                    instance.ApplyChatAudioMode(ChatAudioMode.Ping);
+                ApplyChatAudioMode(ChatAudioMode.Ping);
             }
         }
     }

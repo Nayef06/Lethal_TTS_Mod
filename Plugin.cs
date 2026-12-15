@@ -1,11 +1,10 @@
 using System;
-using System.Collections;
 using System.IO;
 using BepInEx;
+using BepInEx.Logging;
 using HarmonyLib;
 using TMPro;
 using UnityEngine;
-using UnityEngine.Networking;
 using UnityEngine.UI;
 
 namespace NoMicAccessebility
@@ -17,79 +16,31 @@ namespace NoMicAccessebility
         private const string PluginId = "nayef.lethalcompany.nomicaccessebility";
         private const string TestMessagePrefix = "[NoMicAccessebility TTS test] ";
         private const string TestButtonName = "NoMicAccessebilityTestButton";
-        private const string PingFileName = "ping.mp3";
 
-        private static Plugin instance;
-        private SpeechPlayback speech;
-        private AudioSource pingSource;
-        private Harmony harmony;
-        private int testMessageNumber;
+        private static ManualLogSource log;
+        private static string pluginDirectory;
+        private static int testMessageNumber;
 
-        private void Awake()
+        public Plugin()
         {
-            LoadChatAudioMode();
-            instance = this;
-            speech = new SpeechPlayback(Logger);
-            harmony = new Harmony(PluginId);
-            harmony.PatchAll(typeof(Plugin).Assembly);
+            LoadChatAudioMode(Config);
+            log = Logger;
+            pluginDirectory = Path.GetDirectoryName(Info.Location);
+            new Harmony(PluginId).PatchAll(typeof(Plugin).Assembly);
         }
 
-        private IEnumerator Start()
+        [HarmonyPatch(typeof(HUDManager), "Awake")]
+        private static class HudAwakePatch
         {
-            var path = Path.Combine(Path.GetDirectoryName(Info.Location), PingFileName);
-            using (var request = UnityWebRequestMultimedia.GetAudioClip(new Uri(path).AbsoluteUri, AudioType.MPEG))
+            private static void Postfix(HUDManager __instance)
             {
-                yield return request.SendWebRequest();
-                if (request.result != UnityWebRequest.Result.Success)
-                {
-                    Logger.LogWarning($"Unable to load {PingFileName}. {request.error}");
-                    yield break;
-                }
-
-                var clip = DownloadHandlerAudioClip.GetContent(request);
-                if (clip == null)
-                {
-                    Logger.LogWarning($"No audio clip was decoded from {PingFileName}.");
-                    yield break;
-                }
-
-                pingSource = gameObject.AddComponent<AudioSource>();
-                pingSource.playOnAwake = false;
-                pingSource.spatialBlend = 0f;
-                pingSource.clip = clip;
-                Logger.LogInfo($"Loaded {PingFileName} ({clip.length:F2} seconds).");
+                // The HUD owns playback for the session, even if BepInEx's plugin object is gone.
+                if (HUDManager.Instance == __instance)
+                    __instance.gameObject.AddComponent<ChatAudioPlayback>().Initialize(chatAudioMode, log, pluginDirectory);
             }
         }
 
-        private void Update()
-        {
-            if (chatAudioMode.Value != ChatAudioMode.TTS || HUDManager.Instance == null)
-                speech.Stop();
-            else
-                speech.Update();
-        }
-
-        private void OnDestroy()
-        {
-            harmony?.UnpatchSelf();
-            speech?.Stop();
-            if (pingSource != null)
-            {
-                Destroy(pingSource.clip);
-                Destroy(pingSource);
-            }
-            instance = null;
-        }
-
-        private void PlayChatAudio(string text)
-        {
-            if (chatAudioMode.Value == ChatAudioMode.Ping && pingSource != null)
-                pingSource.PlayOneShot(pingSource.clip);
-            else if (chatAudioMode.Value == ChatAudioMode.TTS)
-                speech.Enqueue(text);
-        }
-
-        private void SendTestMessage()
+        private static void SendTestMessage()
         {
             var hud = HUDManager.Instance;
             if (hud != null && hud.IsSpawned && hud.IsHost)
@@ -108,15 +59,15 @@ namespace NoMicAccessebility
                 int playerWhoSent, string __state)
             {
                 // The history can stay the same size when a new entry replaces the oldest one.
-                if (instance == null || ReferenceEquals(__state, LastChatEntry(__instance)) ||
-                    string.IsNullOrWhiteSpace(chatMessage))
+                if (ReferenceEquals(__state, LastChatEntry(__instance)) || string.IsNullOrWhiteSpace(chatMessage) ||
+                    !__instance.TryGetComponent<ChatAudioPlayback>(out var playback))
                     return;
 
                 if (playerWhoSent == -1 && string.IsNullOrEmpty(nameOfUserWhoTyped) &&
                     chatMessage.StartsWith(TestMessagePrefix, StringComparison.Ordinal))
                 {
-                    instance.Logger.LogInfo("Server chat audio test message received.");
-                    instance.PlayChatAudio("This is a text to speech test from the server.");
+                    log.LogInfo("Server chat audio test message received.");
+                    playback.Play("This is a text to speech test from the server.");
                     return;
                 }
 
@@ -125,7 +76,7 @@ namespace NoMicAccessebility
                 if (playerWhoSent < 0 || localPlayer == null || (ulong)playerWhoSent == localPlayer.playerClientId)
                     return;
 
-                instance.PlayChatAudio(chatMessage);
+                playback.Play(chatMessage);
             }
 
             private static string LastChatEntry(HUDManager hud)
@@ -142,7 +93,7 @@ namespace NoMicAccessebility
             {
                 var hud = HUDManager.Instance;
                 var panel = __instance.mainButtonsPanel;
-                if (instance == null || hud == null || !hud.IsSpawned || !hud.IsHost || panel == null ||
+                if (hud == null || !hud.IsSpawned || !hud.IsHost || panel == null ||
                     panel.transform.Find(TestButtonName) != null)
                     return;
 
@@ -158,7 +109,7 @@ namespace NoMicAccessebility
                 image.color = new Color(0.30f, 0.17f, 0.09f, 0.98f);
                 var button = buttonObject.GetComponent<Button>();
                 button.targetGraphic = image;
-                button.onClick.AddListener(instance.SendTestMessage);
+                button.onClick.AddListener(SendTestMessage);
 
                 var label = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI))
                     .GetComponent<TextMeshProUGUI>();
